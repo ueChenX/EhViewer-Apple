@@ -40,9 +40,15 @@ private struct WorkspaceFastScrollModifier: ViewModifier {
     let enabled: Bool
 
     func body(content: Content) -> some View {
-        content.overlay {
+        // 叠加层的宿主必须只占右侧窄条：它一旦铺满整个列表区，iOS 17 上
+        // 宿主的 UIView 会吃掉落在它范围内的触摸（Track 的 point(inside:)
+        // 只能让出自己这一层，让不出宿主那一层），表现为整块列表既点不动
+        // 也滑不动，而列表之外的页头照常可点。窄条同样够拖，命中区不变。
+        content.overlay(alignment: .trailing) {
             if isActive && enabled {
                 WorkspaceFastScroller(surface: surface, accent: UIColor(EhColor.accent), capture: capture)
+                    .frame(width: WorkspaceFastScroller.stripWidth)
+                    .frame(maxHeight: .infinity)
             }
         }
     }
@@ -64,6 +70,10 @@ extension View {
 /// A right-side drag handle for the currently displayed workspace viewport.
 /// The read/write authority is the one native scroll view beneath this overlay.
 private struct WorkspaceFastScroller: UIViewRepresentable {
+    /// 叠加层宿主的宽度。窄到只覆盖右侧拖拽带，宿主的 UIView 就不会
+    /// 挡在列表内容上方。滑块与命中区都跟着这条带宽走。
+    static let stripWidth: CGFloat = 24
+
     let surface: WorkspaceFastScrollSurface
     let accent: UIColor
     let capture: (@MainActor (UUID, Bool) -> Void)?
@@ -135,6 +145,14 @@ private struct WorkspaceFastScroller: UIViewRepresentable {
 
         override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
             !thumb.isHidden && thumb.frame.contains(point)
+        }
+
+        override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+            // 和 point(inside:) 同一口径，避免宿主把这层的一次命中判定
+            // 变成「整块区域归我」，触摸之外的拖动与点按必须落到列表上。
+            guard !isHidden, alpha > 0.01, isUserInteractionEnabled,
+                  self.point(inside: point, with: event) else { return nil }
+            return super.hitTest(point, with: event)
         }
 
         override func didMoveToWindow() {
@@ -246,8 +264,8 @@ private struct WorkspaceFastScroller: UIViewRepresentable {
             }
             let progress = fraction
             let y = edgeInset + travel * progress
-            let right = scroll.map { min(bounds.maxX, $0.convert($0.bounds, to: self).maxX) } ?? bounds.maxX
-            thumb.frame = CGRect(x: right - 30, y: y, width: 30, height: hitHeight)
+            // 本视图只覆盖右侧窄条，滑块即整条宽度。
+            thumb.frame = CGRect(x: 0, y: y, width: bounds.width, height: hitHeight)
             let percent = Int((progress * 100).rounded())
             if announcedPercent != percent {
                 announcedPercent = percent
@@ -298,7 +316,8 @@ private struct WorkspaceFastScroller: UIViewRepresentable {
 
         override func layoutSubviews() {
             super.layoutSubviews()
-            mark.frame = CGRect(x: bounds.width - 10, y: (bounds.height - 28) / 2, width: 6, height: 28)
+            // 指示线居中在窄条里，而不是贴着右侧边缘画。
+            mark.frame = CGRect(x: (bounds.width - 6) / 2, y: (bounds.height - 28) / 2, width: 6, height: 28)
         }
 
         override func accessibilityIncrement() { adjust?(0.1) }

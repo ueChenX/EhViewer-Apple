@@ -128,7 +128,7 @@ public struct AndroidLibraryImport: Sendable {
             arguments: [table])
         guard kind == "table" else { throw AndroidLibraryImportError.unsupportedExport }
 
-        let expected = ["GID", "TOKEN", "TITLE", "TITLE_JPN", "THUMB", "CATEGORY", "POSTED",
+        let expected: [String] = ["GID", "TOKEN", "TITLE", "TITLE_JPN", "THUMB", "CATEGORY", "POSTED",
                         "UPLOADER", "RATING", "SIMPLE_LANGUAGE", "TIME"] + (source == .history ? ["MODE"] : [])
         let schema = try Row.fetchAll(db, sql: "SELECT name, type, pk FROM pragma_table_info(?)", arguments: [table])
         let columns = schema.map { ($0["name"] as String).uppercased() }

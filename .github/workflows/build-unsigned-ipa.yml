@@ -11,11 +11,12 @@ permissions:
 
 jobs:
   ipa:
-    # 工程启用了 SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor 与 approachable
-    # concurrency，需要 Xcode 26 工具链。macos-15 镜像预装了 Xcode 26.3
-    # （iOS 26.2 SDK），默认 Xcode 是 16.4，所以在下面显式切到 26.3。
-    # 用 macos-26 会在 arm64 容量紧张时长时间排队。
-    runs-on: macos-15
+    # `xcode-27` 是 GitHub 官方托管的 arm64 镜像（Xcode 27.1 默认 / iOS 27.1 SDK，
+    # 见 actions/runner-images 的 xcode-27-arm64 Readme），正是项目硬校验要求的
+    # 「iOS SDK ≥ 27.1」。原仓 build.yml 用的就是这个标签。
+    # 之前的 macos-15（default Xcode 16.4）与 macos-26（arm64 容量紧张排不上队）
+    # 都不合适。
+    runs-on: xcode-27
     timeout-minutes: 60
 
     steps:
@@ -29,14 +30,6 @@ jobs:
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
           ls /Applications | grep -i Xcode || true
-
-      - name: Select Xcode 26
-        run: |
-          XCODE_APP=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
-          echo "Using $XCODE_APP"
-          sudo xcode-select -s "$XCODE_APP/Contents/Developer"
-          xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-version
 
       - name: Resolve Swift packages
         run: |

@@ -11,10 +11,9 @@ permissions:
 
 jobs:
   ipa:
-    # macos-15 是 GitHub 官方托管的 macOS runner，自带 Xcode 16.x。
-    # 工程要求 iOS 27.1 SDK 才满足「iPhone Duo 全屏支持」那条硬校验，
-    # 但那只影响新机型的自适应布局；SE2 上用的是 iOS 18 的常规布局。
-    runs-on: macos-15
+    # 工程启用了 SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor（Xcode 26 才认识），
+    # 且源码按 Xcode 26 工具链编写。GitHub 官方 macos-26 runner 自带 Xcode 26。
+    runs-on: macos-26
     timeout-minutes: 60
 
     steps:
@@ -27,6 +26,7 @@ jobs:
         run: |
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
+          ls /Applications | grep -i Xcode || true
 
       - name: Resolve Swift packages
         run: |

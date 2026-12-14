@@ -1,0 +1,93 @@
+name: Build unsigned IPA
+
+# 产出未签名 IPA，供 Sideloadly / AltStore / TrollStore 之类工具自行重签安装。
+# 本 workflow 只在手动触发时运行，不影响原来的 Build 与 Ad-Hoc 部署流程。
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ipa:
+    # macos-15 是 GitHub 官方托管的 macOS runner，自带 Xcode 16.x。
+    # 工程要求 iOS 27.1 SDK 才满足「iPhone Duo 全屏支持」那条硬校验，
+    # 但那只影响新机型的自适应布局；SE2 上用的是 iOS 18 的常规布局。
+    runs-on: macos-15
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Resolve Swift packages
+        run: |
+          xcodebuild -resolvePackageDependencies \
+            -project "ehviewer apple.xcodeproj" \
+            -scheme "ehviewer apple"
+
+      - name: Archive (no code signing)
+        run: |
+          set -o pipefail
+          xcodebuild archive \
+            -project "ehviewer apple.xcodeproj" \
+            -scheme "ehviewer apple" \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -archivePath "$RUNNER_TEMP/EhViewer.xcarchive" \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGN_ENTITLEMENTS="" \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=NO
+
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          APP="$RUNNER_TEMP/EhViewer.xcarchive/Products/Applications/ehviewer apple.app"
+          if [ ! -d "$APP" ]; then
+            echo "::error::Archive 里没有找到 .app"
+            find "$RUNNER_TEMP/EhViewer.xcarchive" -maxdepth 4 -name "*.app" || true
+            exit 1
+          fi
+
+          # 未签名包必须剔除 Watch 与 App Extension（重签工具不会处理它们）
+          find "$APP" -name "*.appex" -maxdepth 3 -type d -prune -exec rm -rf {} + || true
+          find "$APP" -name "Watch" -maxdepth 3 -type d -prune -exec rm -rf {} + || true
+
+          # 清掉旧的签名残留，避免重签时报资源封装错误
+          rm -rf "$APP/_CodeSignature" || true
+          find "$APP" -name "embedded.mobileprovision" -delete || true
+
+          # 重新打包 IPA（Payload 目录结构）
+          STAGE="$RUNNER_TEMP/ipa-stage"
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE/Payload"
+          cp -R "$APP" "$STAGE/Payload/"
+          cd "$STAGE"
+          /usr/bin/zip -qry "$RUNNER_TEMP/EhViewer-unsigned.ipa" Payload
+          ls -lh "$RUNNER_TEMP/EhViewer-unsigned.ipa"
+
+      - name: Show bundle info
+        run: |
+          APP="$RUNNER_TEMP/EhViewer.xcarchive/Products/Applications/ehviewer apple.app"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.plist" || true
+          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Info.plist" || true
+          /usr/libexec/PlistBuddy -c "Print :MinimumOSVersion" "$APP/Info.plist" || true
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: EhViewer-unsigned-ipa
+          path: ${{ runner.temp }}/EhViewer-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14

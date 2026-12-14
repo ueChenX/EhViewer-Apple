@@ -19,6 +19,9 @@
 import SwiftUI
 import EhModels
 import EhSettings
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// 非泛型：配件用 AnyView 承载。
 ///
@@ -217,7 +220,13 @@ struct EhGalleryRow: View {
             // 此前是 `tags.prefix(4)` 直接截断：多出来的标签既看不到、
             // 也没有任何办法看到。列表行确实不该被标签占满，但「放不下」
             // 和「不给看」是两回事。
-            ScrollView(.horizontal, showsIndicators: false) {
+            //
+            // 这里原来用 SwiftUI 的 `ScrollView(.horizontal)`。它嵌在 `List`
+            // 行内时，内层横向滚动视图的 pan 会和列表的纵向滚动抢手势：
+            // 手指在标签行起手向下拖，内层先接到触摸却做不了纵向滚动，
+            // 于是列表纹丝不动，而同一位置的标签仍能横向滑动。
+            // 换成只在手指确实横向移动时才接管的 UIKit 滚动视图。
+            HorizontalTagStrip {
                 HStack(spacing: 4) {
                     ForEach(orderedTags, id: \.self) { tag in
                         tagChip(tag)
@@ -226,8 +235,7 @@ struct EhGalleryRow: View {
                 // 让最后一枚 chip 也能滑到视野中央，不贴着边
                 .padding(.trailing, 8)
             }
-            // 横向滚动区不能吃掉列表的纵向滑动
-            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            .frame(height: onTagTap == nil ? 18 : 24)
             .padding(.bottom, 4)
         }
 
@@ -416,3 +424,105 @@ struct EhRowActionButton: View {
         .buttonStyle(.plain)
     }
 }
+
+// MARK: - 横向标签条（不吃纵向手势）
+
+#if canImport(UIKit)
+/// 行内横向滚动，但**只在手指确实横向移动时**才接管触摸。
+///
+/// 原来这里用 SwiftUI 的 `ScrollView(.horizontal)`。它嵌在 `List` 行里时，
+/// 内层横向滚动视图注册的 pan 会和列表的纵向滚动抢手势：手指从标签行起手
+/// 向下拖，内层先接到触摸却做不了纵向滚动，于是整条列表纹丝不动，而同一
+/// 位置的标签仍能横向滑动。
+///
+/// 这里换成 `UIScrollView` 并在 `gestureRecognizerShouldBegin` 里判断方向：
+/// 纵向起手、或内容没有溢出时，pan 直接拒绝开始，这一拖就落到外层 List 手上。
+/// 横向起手才由标签条自己滚。标签的点击不受影响（`delaysContentTouches = false`）。
+struct HorizontalTagStrip<Content: View>: UIViewRepresentable {
+    private let content: AnyView
+
+    init(@ViewBuilder content: () -> Content) {
+        self.content = AnyView(content())
+    }
+
+    func makeUIView(context: Context) -> Strip {
+        let strip = Strip()
+        strip.showsHorizontalScrollIndicator = false
+        strip.showsVerticalScrollIndicator = false
+        strip.alwaysBounceHorizontal = false
+        strip.alwaysBounceVertical = false
+        strip.isDirectionalLockEnabled = true
+        strip.delaysContentTouches = false
+        strip.canCancelContentTouches = true
+        strip.contentInsetAdjustmentBehavior = .never
+        strip.backgroundColor = .clear
+        context.coordinator.attach(content: content, to: strip)
+        return strip
+    }
+
+    func updateUIView(_ strip: Strip, context: Context) {
+        context.coordinator.update(content: content, in: strip)
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    static func dismantleUIView(_ strip: Strip, coordinator: Coordinator) {
+        coordinator.detach()
+    }
+
+    final class Strip: UIScrollView {
+        override func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
+            guard gesture === panGestureRecognizer else {
+                return super.gestureRecognizerShouldBegin(gesture)
+            }
+            // 内容没超出就没有横向可滚的，别拦这一拖
+            guard contentSize.width > bounds.width + 1 else { return false }
+            let velocity = panGestureRecognizer.velocity(in: self)
+            // 纵向起手交给外层 List；只有明确的横向拖动才由标签条接收
+            guard abs(velocity.x) > abs(velocity.y) else { return false }
+            return super.gestureRecognizerShouldBegin(gesture)
+        }
+    }
+
+    final class Coordinator {
+        private var host: UIHostingController<AnyView>?
+
+        func attach(content: AnyView, to strip: Strip) {
+            let controller = UIHostingController(rootView: content)
+            controller.view.backgroundColor = .clear
+            controller.view.translatesAutoresizingMaskIntoConstraints = false
+            strip.addSubview(controller.view)
+            NSLayoutConstraint.activate([
+                controller.view.leadingAnchor.constraint(equalTo: strip.contentLayoutGuide.leadingAnchor),
+                controller.view.trailingAnchor.constraint(equalTo: strip.contentLayoutGuide.trailingAnchor),
+                controller.view.topAnchor.constraint(equalTo: strip.contentLayoutGuide.topAnchor),
+                controller.view.bottomAnchor.constraint(equalTo: strip.contentLayoutGuide.bottomAnchor),
+                controller.view.heightAnchor.constraint(equalTo: strip.frameLayoutGuide.heightAnchor),
+            ])
+            host = controller
+        }
+
+        func update(content: AnyView, in strip: Strip) {
+            if let host {
+                host.rootView = content
+            } else {
+                attach(content: content, to: strip)
+            }
+        }
+
+        func detach() { host = nil }
+    }
+}
+#else
+/// macOS 没有外层 `List` 的纵横手势竞争，保持原来的横向滚动即可。
+struct HorizontalTagStrip<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            content()
+        }
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+    }
+}
+#endif

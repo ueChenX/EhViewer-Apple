@@ -344,7 +344,12 @@ private struct EhTabBarAutoHideModifier: ViewModifier {
                 if !movement.isUserScrolling { movement.lastOffset = nil }
             }
         } else {
-            content.overlay {
+            // iOS 17's SwiftUI wrapper around a UIViewRepresentable takes every touch in its
+            // frame that the hosted view refuses (the fast scroller used to freeze the lists
+            // this way). This probe refuses all touches, so it must sit behind the list like
+            // WorkspaceFastScroller's anchor, not over it, or SE2/iOS 17 loses the list's taps
+            // and scrolls again.
+            content.background {
                 if active {
                     WorkspaceLegacyChromeScroll { old, next, userInitiated in
                         recordSample(from: old, to: next, userInitiated: userInitiated)
